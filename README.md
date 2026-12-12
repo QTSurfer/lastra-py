@@ -46,6 +46,19 @@ with open("ohlcv.lastra", "rb") as f:
     sig_data = r.read_event_binary("data")  # list[bytes | None]
 ```
 
+A malformed file raises `ValueError` (a checksum mismatch too). The header alone decides how much
+memory a read allocates, so open files that come from outside with a row limit:
+
+```python
+r = LastraReader.from_bytes(blob, max_rows=10_000_000)   # refuses a file that declares more rows
+```
+
+The writer checks what it is given: a column name over 255 UTF-8 bytes, a codec that does not fit the
+type, metadata outside the subset every implementation reads alike (no `"`, `,` or `\` in keys or values,
+no `:` in keys, no control characters, at most 65,535 bytes), arrays that do not match the declared
+columns and a row group size below 1 all raise `ValueError` when they are given. See
+[FORMAT.md](https://github.com/QTSurfer/lastra-py/blob/main/FORMAT.md) for the rules.
+
 Pandas / Polars / Arrow adapters (planned for 0.9):
 
 ```python

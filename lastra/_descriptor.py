@@ -3,14 +3,14 @@
 The descriptor wire layout is documented in ``FORMAT.md``. Header values
 match the lastra-java reference byte-for-byte, including the deliberately
 minimal JSON metadata format (``{"k":"v",...}`` — no escapes, no nested
-structures, no whitespace) that the Java reader's split-based parser
-expects.
+structures, no whitespace) described in ``FORMAT.md``.
 """
 
 from __future__ import annotations
 
 from typing import Mapping
 
+from . import format as _format
 from .format import Codec, ColumnDescriptor, DataType
 
 # Bit set in colFlags when the descriptor carries metadata bytes.
@@ -44,44 +44,86 @@ class _Cursor:
         return int.from_bytes(self.read(2), "little", signed=False)
 
 
-def _serialise_metadata(meta: Mapping[str, str]) -> bytes:
-    """Match the lastra-java ``mapToJson`` exactly — flat ``{"k":"v",...}``.
+# What Java's String.trim() removes: every character up to U+0020.
+_TRIM = "".join(chr(i) for i in range(0x21))
+_FORBIDDEN_IN_KEY = ('"', ",", ":", "\\")
+_FORBIDDEN_IN_VALUE = ('"', ",", "\\")
 
-    No JSON escaping is applied (the Java side reciprocates with a naive
-    split parser). Callers MUST sanitise their keys and values: no commas,
-    no colons, no quote characters.
+
+def _describe(ch: str) -> str:
+    return f"U+{ord(ch):04X}" if ord(ch) < 0x20 or ch in ('"', "\\") else repr(ch)
+
+
+def _check_text(kind: str, column: str, key: str, text: str, forbidden: tuple[str, ...]) -> None:
+    for ch in text:
+        if ch in forbidden or ord(ch) < 0x20:
+            raise ValueError(
+                f"metadata {kind} {key!r} of column {column!r} contains a forbidden character "
+                f"({_describe(ch)}); {kind}s cannot contain {' '.join(forbidden)} or control characters"
+            )
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(
+            f"metadata {kind} {key!r} of column {column!r} is not valid UTF-8 (an unpaired surrogate)"
+        ) from None
+
+
+def _serialise_metadata(meta: Mapping[str, str], column: str = "?") -> bytes:
+    """Encode a metadata map as the flat ``{"k":"v",...}`` object of FORMAT.md.
+
+    The three readers do not parse metadata alike, so the writer stays inside the
+    subset all of them read the same way and refuses anything else: keys are not
+    empty and contain none of ``" , : \\`` nor control characters; values contain none
+    of ``" , \\`` nor control characters (a ``:`` is fine in a value); the encoded
+    object is at most 65535 bytes. Keys are written in the iteration order of the map.
     """
     parts: list[str] = []
     for k, v in meta.items():
-        if any(c in k for c in (",", ":", '"')):
-            raise ValueError(f"metadata key contains a forbidden character: {k!r}")
-        if any(c in v for c in (",", ":", '"')):
-            raise ValueError(f"metadata value contains a forbidden character: {v!r}")
+        if not isinstance(k, str) or not k:
+            raise ValueError(f"metadata of column {column!r} has an empty or non-text key: {k!r}")
+        if not isinstance(v, str):
+            raise ValueError(f"metadata value of key {k!r} of column {column!r} is not text: {v!r}")
+        _check_text("key", column, k, k, _FORBIDDEN_IN_KEY)
+        _check_text("value", column, k, v, _FORBIDDEN_IN_VALUE)
         parts.append(f'"{k}":"{v}"')
-    return ("{" + ",".join(parts) + "}").encode("utf-8")
+    out = ("{" + ",".join(parts) + "}").encode("utf-8")
+    if len(out) > _format.MAX_METADATA_BYTES:
+        raise ValueError(
+            f"metadata of column {column!r} encodes to {len(out)} bytes; "
+            f"the limit is {_format.MAX_METADATA_BYTES}"
+        )
+    return out
 
 
 def _parse_metadata(blob: bytes) -> dict[str, str]:
-    """Inverse of :func:`_serialise_metadata`. Mirrors lastra-java's
-    minimal split-based parser."""
-    text = blob.decode("utf-8").strip()
-    if text.startswith("{"):
-        text = text[1:]
-    if text.endswith("}"):
-        text = text[:-1]
-    if not text:
+    """Inverse of :func:`_serialise_metadata`, and lenient: it never fails.
+
+    A pair that cannot be parsed is skipped and a blob that is not an object reads as
+    an empty map, so a file is never rejected because of its metadata.
+    """
+    text = blob.decode("utf-8", errors="replace").strip(_TRIM)
+    if not (text.startswith("{") and text.endswith("}")):
+        return {}
+    text = text[1:-1]
+    if not text.strip(_TRIM):
         return {}
     out: dict[str, str] = {}
     for pair in text.split(","):
-        k, _, v = pair.partition(":")
-        out[k.strip().replace('"', "")] = v.strip().replace('"', "")
+        key, sep, value = pair.partition(":")
+        if not sep:
+            continue
+        key = key.strip(_TRIM).replace('"', "")
+        value = value.strip(_TRIM).replace('"', "")
+        if key:
+            out[key] = value
     return out
 
 
 def write_descriptor(desc: ColumnDescriptor) -> bytes:
     """Serialise one descriptor to its wire bytes."""
     name_bytes = desc.name.encode("utf-8")
-    if len(name_bytes) > 255:
+    if len(name_bytes) > _format.MAX_NAME_BYTES:
         raise ValueError(
             f"column name {desc.name!r} encodes to {len(name_bytes)} bytes "
             f"but the descriptor only stores 1 byte for nameLen"
@@ -97,12 +139,7 @@ def write_descriptor(desc: ColumnDescriptor) -> bytes:
     out.extend(name_bytes)
 
     if col_flags & _COL_FLAG_HAS_METADATA:
-        meta_bytes = _serialise_metadata(desc.metadata)
-        if len(meta_bytes) > 0xFFFF:
-            raise ValueError(
-                f"metadata for column {desc.name!r} encodes to {len(meta_bytes)} "
-                f"bytes; the descriptor only stores a uint16 metaLen"
-            )
+        meta_bytes = _serialise_metadata(desc.metadata, desc.name)
         out.extend(len(meta_bytes).to_bytes(2, "little", signed=False))
         out.extend(meta_bytes)
 
@@ -116,7 +153,7 @@ def read_descriptor(buf: bytes, pos: int = 0) -> tuple[ColumnDescriptor, int]:
     type_id = cursor.read_u8()
     col_flags = cursor.read_u8()
     name_len = cursor.read_u8()
-    name = cursor.read(name_len).decode("utf-8")
+    name = cursor.read(name_len).decode("utf-8", errors="replace")
 
     metadata: dict[str, str] = {}
     if col_flags & _COL_FLAG_HAS_METADATA:

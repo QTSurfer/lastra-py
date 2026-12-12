@@ -19,8 +19,9 @@ Usage::
 from __future__ import annotations
 
 import zlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, BinaryIO, Mapping, Sequence
+from typing import Any, BinaryIO
 
 import numpy as np
 
@@ -28,17 +29,17 @@ from . import _descriptor as _desc
 from . import format as _format
 from .codecs import alp, delta_varint, gorilla, pongo, raw, varlen
 from .format import (
-    Codec,
-    ColumnDescriptor,
-    DataType,
     FLAG_HAS_CHECKSUMS,
     FLAG_HAS_EVENTS,
     FLAG_HAS_FOOTER,
     FLAG_HAS_ROW_GROUPS,
     FOOTER_MAGIC,
-    Header,
     MAX_EVENT_COLUMNS,
     MAX_NAME_BYTES,
+    Codec,
+    ColumnDescriptor,
+    DataType,
+    Header,
     is_valid_codec,
     write_header,
 )
@@ -80,7 +81,7 @@ class LastraWriter:
         data_type: DataType,
         codec: Codec,
         metadata: Mapping[str, str] | None = None,
-    ) -> "LastraWriter":
+    ) -> LastraWriter:
         """Declare a series column.
 
         Raises :class:`ValueError` if the name is longer than 255 UTF-8 bytes, the codec does
@@ -96,14 +97,14 @@ class LastraWriter:
         data_type: DataType,
         codec: Codec,
         metadata: Mapping[str, str] | None = None,
-    ) -> "LastraWriter":
+    ) -> LastraWriter:
         """Declare an event column. Same rules as :meth:`add_series_column`."""
         if len(self._event_columns) >= MAX_EVENT_COLUMNS:
             raise ValueError(f"a file holds at most {MAX_EVENT_COLUMNS} event columns")
         self._event_columns.append(_make_descriptor(name, data_type, codec, metadata))
         return self
 
-    def set_row_group_size(self, size: int) -> "LastraWriter":
+    def set_row_group_size(self, size: int) -> LastraWriter:
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             raise ValueError(f"row group size must be a positive integer, got {size!r}")
         self._row_group_size = size
@@ -113,7 +114,7 @@ class LastraWriter:
     # Data ingestion
     # ------------------------------------------------------------------
 
-    def write_series(self, row_count: int, *column_data: Any) -> "LastraWriter":
+    def write_series(self, row_count: int, *column_data: Any) -> LastraWriter:
         """Buffer + auto-partition series data into row groups.
 
         ``column_data`` order matches the registration order, each holding at least
@@ -166,7 +167,7 @@ class LastraWriter:
             )
         return self
 
-    def write_events(self, row_count: int, *column_data: Any) -> "LastraWriter":
+    def write_events(self, row_count: int, *column_data: Any) -> LastraWriter:
         """Set the events, each array holding at least ``row_count`` values.
 
         A later call replaces the events of an earlier one. A file with event columns but no
@@ -321,7 +322,9 @@ def _make_descriptor(
     name: str, data_type: DataType, codec: Codec, metadata: Mapping[str, str] | None
 ) -> ColumnDescriptor:
     if not isinstance(name, str):
-        raise ValueError(f"a column name must be text, got {name!r}")
+        raise ValueError(  # noqa: TRY004 - every malformed input is a ValueError
+            f"a column name must be text, got {name!r}"
+        )
     try:
         name_bytes = len(name.encode("utf-8"))
     except UnicodeEncodeError:
@@ -380,7 +383,7 @@ def _check_data(
                 if v is None or isinstance(v, bytes):
                     continue
                 if not isinstance(v, (bytearray, memoryview)):
-                    raise ValueError(
+                    raise ValueError(  # noqa: TRY004 - every malformed input is a ValueError
                         f"the {section} column {col.name!r} holds a {type(v).__name__}; "
                         f"BINARY values are bytes or None"
                     )

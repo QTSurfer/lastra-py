@@ -23,12 +23,12 @@ Byte-exact compatible with
 from __future__ import annotations
 
 import math
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
 from . import _pongo_eraser as eraser
-from .gorilla import _BitReader, _BitWriter, _bits_to_double, _double_to_bits
+from .gorilla import _BitReader, _bits_to_double, _BitWriter, _double_to_bits
 
 _MASK64 = (1 << 64) - 1
 _MIN_ERASABLE_BITS = 5

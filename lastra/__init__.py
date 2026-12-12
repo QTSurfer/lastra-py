@@ -16,13 +16,13 @@ from .writer import DEFAULT_ROW_GROUP_SIZE, LastraWriter
 __version__ = "0.8.4"
 
 __all__ = [
+    "DEFAULT_ROW_GROUP_SIZE",
+    "Codec",
+    "ColumnDescriptor",
+    "DataType",
+    "Header",
     "LastraReader",
     "LastraWriter",
     "RowGroupStats",
-    "Header",
-    "ColumnDescriptor",
-    "Codec",
-    "DataType",
-    "DEFAULT_ROW_GROUP_SIZE",
     "__version__",
 ]

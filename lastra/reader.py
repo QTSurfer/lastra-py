@@ -24,9 +24,9 @@ from . import _descriptor as _desc
 from . import format as _format
 from .codecs import alp, delta_varint, gorilla, pongo, raw, varlen
 from .format import (
+    FOOTER_MAGIC,
     Codec,
     ColumnDescriptor,
-    FOOTER_MAGIC,
     Header,
     is_valid_codec,
     parse_header,
@@ -111,12 +111,12 @@ class LastraReader:
             raise _corrupt(f"{type(exc).__name__}: {exc}") from exc
 
     @classmethod
-    def from_bytes(cls, data: bytes, max_rows: int | None = None) -> "LastraReader":
+    def from_bytes(cls, data: bytes, max_rows: int | None = None) -> LastraReader:
         """Build a reader directly from an in-memory blob."""
         return cls(data, max_rows)
 
     @classmethod
-    def from_stream(cls, stream: BinaryIO, max_rows: int | None = None) -> "LastraReader":
+    def from_stream(cls, stream: BinaryIO, max_rows: int | None = None) -> LastraReader:
         """Read the whole stream into memory and parse it."""
         if hasattr(stream, "read"):
             return cls(stream.read(), max_rows)

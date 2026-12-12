@@ -8,7 +8,7 @@ structures, no whitespace) described in ``FORMAT.md``.
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from . import format as _format
 from .format import Codec, ColumnDescriptor, DataType
@@ -83,7 +83,9 @@ def _serialise_metadata(meta: Mapping[str, str], column: str = "?") -> bytes:
         if not isinstance(k, str) or not k:
             raise ValueError(f"metadata of column {column!r} has an empty or non-text key: {k!r}")
         if not isinstance(v, str):
-            raise ValueError(f"metadata value of key {k!r} of column {column!r} is not text: {v!r}")
+            raise ValueError(  # noqa: TRY004 - every malformed input is a ValueError
+                f"metadata value of key {k!r} of column {column!r} is not text: {v!r}"
+            )
         _check_text("key", column, k, k, _FORBIDDEN_IN_KEY)
         _check_text("value", column, k, v, _FORBIDDEN_IN_VALUE)
         parts.append(f'"{k}":"{v}"')

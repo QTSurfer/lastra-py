@@ -10,7 +10,7 @@ from lastra import Codec, LastraReader
 
 pl = pytest.importorskip("polars")
 
-from lastra.adapters import polars as polars_adapter  # noqa: E402
+from lastra.adapters import polars as polars_adapter
 
 
 def test_polars_roundtrip_mixed_columns(tmp_path: Path) -> None:

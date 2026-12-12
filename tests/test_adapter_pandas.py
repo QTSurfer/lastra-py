@@ -16,7 +16,7 @@ from lastra import Codec, LastraReader
 
 pd = pytest.importorskip("pandas")
 
-from lastra.adapters import pandas as pandas_adapter  # noqa: E402
+from lastra.adapters import pandas as pandas_adapter
 
 
 def test_pandas_roundtrip_mixed_columns(tmp_path: Path) -> None:

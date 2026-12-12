@@ -8,11 +8,10 @@ here exist purely so :mod:`lastra` exposes the codec under its standard
 
 from __future__ import annotations
 
-from typing import Sequence
-
-import numpy as np
+from collections.abc import Sequence
 
 import alp
+import numpy as np
 
 
 def encode(values: Sequence[float] | np.ndarray) -> bytes:

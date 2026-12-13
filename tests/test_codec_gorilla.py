@@ -96,6 +96,6 @@ def test_python_encode_matches_java_byte_for_byte() -> None:
 
 
 def test_python_decode_of_java_bytes_matches_input() -> None:
-    for label, (values, hex_blob) in JAVA_FIXTURES.items():
+    for values, hex_blob in JAVA_FIXTURES.values():
         decoded = decode(bytes.fromhex(hex_blob), len(values))
         _bits_equal(decoded, values)

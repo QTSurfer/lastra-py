@@ -6,7 +6,7 @@ Public API::
     from lastra.format import Codec, DataType, FLAG_HAS_FOOTER, ...
 
 The wire format is documented in :doc:`FORMAT.md` and matches
-lastra-java v0.8.0 and lastra-ts byte for byte.
+lastra-java and lastra-ts byte for byte.
 """
 
 from importlib import metadata as _metadata
@@ -21,13 +21,13 @@ except _metadata.PackageNotFoundError:  # source tree that is not installed
     __version__ = "0.0.0+unknown"
 
 __all__ = [
+    "DEFAULT_ROW_GROUP_SIZE",
+    "Codec",
+    "ColumnDescriptor",
+    "DataType",
+    "Header",
     "LastraReader",
     "LastraWriter",
     "RowGroupStats",
-    "Header",
-    "ColumnDescriptor",
-    "Codec",
-    "DataType",
-    "DEFAULT_ROW_GROUP_SIZE",
     "__version__",
 ]

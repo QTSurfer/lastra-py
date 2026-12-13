@@ -11,7 +11,7 @@ from lastra import Codec, LastraReader
 
 pa = pytest.importorskip("pyarrow")
 
-from lastra.adapters import arrow as arrow_adapter  # noqa: E402
+from lastra.adapters import arrow as arrow_adapter
 
 
 def test_arrow_roundtrip_mixed_columns(tmp_path: Path) -> None:

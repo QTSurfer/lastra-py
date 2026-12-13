@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import gzip
 import io
-from typing import Sequence
+from collections.abc import Sequence
 
 import zstandard as zstd
 

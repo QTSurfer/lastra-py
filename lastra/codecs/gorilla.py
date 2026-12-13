@@ -32,7 +32,7 @@ Byte-exact compatible with
 from __future__ import annotations
 
 import struct
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -68,7 +68,7 @@ class _BitWriter:
     """Minimal bit-level appender. Output bytes are MSB-first within each byte
     to match :class:`GorillaCodec.BitWriter` byte-for-byte."""
 
-    __slots__ = ("buf", "_byte_pos", "_bit_pos")
+    __slots__ = ("_bit_pos", "_byte_pos", "buf")
 
     def __init__(self, initial_bytes: int) -> None:
         self.buf = bytearray(max(initial_bytes, 16))
@@ -117,7 +117,7 @@ class _BitWriter:
 
 
 class _BitReader:
-    __slots__ = ("buf", "_byte_pos", "_bit_pos")
+    __slots__ = ("_bit_pos", "_byte_pos", "buf")
 
     def __init__(self, data: bytes) -> None:
         self.buf = data

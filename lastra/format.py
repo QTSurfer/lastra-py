@@ -37,7 +37,8 @@ class Codec(IntEnum):
     PONGO = 7
 
 
-# Header flag bits. The flags byte at offset 5 holds the bitwise OR of these.
+# Header flag bits: the uint16 ``flags`` field at offset 6 holds the bitwise OR of these.
+# Bits 4 to 15 are reserved: writers set them to 0, readers ignore them.
 FLAG_HAS_EVENTS: int = 1 << 0
 FLAG_HAS_FOOTER: int = 1 << 1
 FLAG_HAS_CHECKSUMS: int = 1 << 2
@@ -45,6 +46,22 @@ FLAG_HAS_ROW_GROUPS: int = 1 << 3
 
 
 HEADER_SIZE: int = 22  # bytes
+
+# Limits that come from the width of the wire fields (FORMAT.md, "Limits").
+MAX_NAME_BYTES: int = 255
+MAX_METADATA_BYTES: int = 65_535
+MAX_EVENT_COLUMNS: int = 65_535
+
+_VALID_CODECS: dict[DataType, frozenset[Codec]] = {
+    DataType.LONG: frozenset({Codec.RAW, Codec.DELTA_VARINT}),
+    DataType.DOUBLE: frozenset({Codec.RAW, Codec.ALP, Codec.GORILLA, Codec.PONGO}),
+    DataType.BINARY: frozenset({Codec.VARLEN, Codec.VARLEN_ZSTD, Codec.VARLEN_GZIP}),
+}
+
+
+def is_valid_codec(data_type: DataType, codec: Codec) -> bool:
+    """Whether ``codec`` may encode a column of ``data_type`` (FORMAT.md, "Column descriptors")."""
+    return codec in _VALID_CODECS.get(data_type, frozenset())
 
 
 @dataclass(frozen=True)
@@ -79,8 +96,9 @@ class Header:
 class ColumnDescriptor:
     """Per-column metadata read from the descriptor section.
 
-    ``metadata`` is the optional gzip-compressed JSON map decoded into a
-    plain ``dict[str, str]``. Empty when the column has no metadata.
+    ``metadata`` is the optional JSON map of text tags decoded into a plain
+    ``dict[str, str]``, in the order it was written. Empty when the column has
+    no metadata.
     """
 
     codec: Codec

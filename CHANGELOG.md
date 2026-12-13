@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.4] - 2026-11-09
+## [0.8.5] - 2026-12-12
+
+0.8.4 on PyPI was published from the format review below and does **not** carry this floor: it still
+asks for `alp-codec>=0.8`. The floor ships with this release.
 
 ### 🔴 Fixed
 
@@ -39,6 +42,52 @@ A clean `pip install lastra` resolves to a good version.
 - Regression test with a 256-row file written by the reference Java encoder whose
   `close` column needs wide bit widths; it reads exactly with `alp-codec>=0.8.3` and
   fails with 0.8.0-0.8.2.
+
+## [0.8.4] - 2026-12-12
+
+Format review: the three implementations were compared with each other and with FORMAT.md,
+which had its own mistakes (footer offsets are 32-bit, the multi-group footer order, what the
+header counts mean). The wire format is unchanged; every file written by 0.8.3 still reads.
+
+### 🔴 Fixed
+
+- `LastraReader` no longer fails with `IndexError`, `OverflowError` or a NumPy error on a damaged or
+  hostile file: header, descriptor, footer, frame and decoded-size checks all end in a `ValueError`
+  that says what is wrong. Row-group counts must add up to the header's row count.
+- The header's event counts are only read when `FLAG_HAS_EVENTS` is set. Java 0.8.1 to 0.8.6 left
+  `eventsColCount` set on a file with declared but unwritten event columns, and this reader then
+  mis-parsed the footer.
+- Files written by Java 0.8.1 to 0.8.6 with several row groups **and** events (footer without the
+  event entries) are read; their event columns have no checksum to verify.
+- Files with the 4-byte legacy trailer and several row groups (found by walking the data) and
+  zero-row series as older writers left them (no data, empty footer) are read.
+- `DELTA_VARINT` decoding wraps at 64 bits like the Java codec: a column with `Long.MIN_VALUE`
+  next to `Long.MAX_VALUE` raised `OverflowError`.
+- Row-group statistics are the real minimum and maximum of the first `LONG` column (they were the
+  first and last value, and `0`/`0` without a `LONG` column); without one they are the signed 64-bit
+  limits, as in Java.
+- A series with columns and no rows is written as one empty row group in the flat layout (it had no
+  footer entries).
+- `read_row_group_*(0, ...)` on a file without row groups returns the whole series; a negative or
+  out-of-range index is refused (it used to wrap around).
+
+### Added
+
+- `LastraReader.from_bytes(data, max_rows=...)` / `from_stream(..., max_rows=...)`: refuse a file that
+  declares more rows. The header alone decides allocations, so use it for files from outside.
+- `LastraReader.flags`.
+- Writer validation, with the column in the message: names over 255 UTF-8 bytes, codecs that do not fit
+  the type, metadata outside the shared subset, arrays that do not match the columns, a negative row
+  count and a row group size below 1 raise `ValueError`.
+- Metadata values may contain `:` (`"2026-12-12T10:00:00"`); keys still may not. Metadata is written in
+  the map's iteration order and the reader never fails because of it.
+- A file without `FLAG_HAS_FOOTER` is refused when opened.
+- A shared corpus of 26 files written by lastra-java, with conformance, byte-exact and fuzz tests
+  (see CONTRIBUTING.md). `__version__` now matches the package version.
+
+### Changed
+
+- `write_series` converts each column once instead of once per row group.
 
 ## [0.8.3] - 2026-05-06
 
@@ -98,7 +147,9 @@ A clean `pip install lastra` resolves to a good version.
 - Adapters for `pandas`, `polars`, and `pyarrow` (optional extras).
 - GitHub Actions release workflow that publishes to PyPI on tag push.
 
-[Unreleased]: https://github.com/QTSurfer/lastra-py/compare/0.8.3...HEAD
+[Unreleased]: https://github.com/QTSurfer/lastra-py/compare/0.8.5...HEAD
+[0.8.5]: https://github.com/QTSurfer/lastra-py/compare/0.8.4...0.8.5
+[0.8.4]: https://github.com/QTSurfer/lastra-py/compare/0.8.3...0.8.4
 [0.8.3]: https://github.com/QTSurfer/lastra-py/compare/0.8.2...0.8.3
 [0.8.2]: https://github.com/QTSurfer/lastra-py/compare/0.8.1...0.8.2
 [0.8.1]: https://github.com/QTSurfer/lastra-py/compare/0.8.0...0.8.1

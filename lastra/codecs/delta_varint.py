@@ -17,7 +17,7 @@ Byte-exact compatible with
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -59,14 +59,25 @@ def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
     """Returns ``(value, new_pos)`` after reading one varint at ``data[pos:]``."""
     result = 0
     shift = 0
+    n = len(data)
     while True:
+        if pos >= n:
+            raise ValueError("truncated DELTA_VARINT payload: a varint runs past the end")
         b = data[pos]
         pos += 1
         result |= (b & _MASK7) << shift
         if (b & _HIGH_BIT) == 0:
             break
         shift += 7
+        if shift > 63:
+            raise ValueError("invalid DELTA_VARINT payload: a varint is longer than 10 bytes")
     return result, pos
+
+
+def _wrap64(value: int) -> int:
+    """Reduce a Python int to the signed 64-bit value it has in two's complement."""
+    value &= _MASK64
+    return value - (1 << 64) if value >> 63 else value
 
 
 def encode(values: Sequence[int] | np.ndarray) -> bytes:
@@ -107,24 +118,23 @@ def decode(data: bytes, count: int) -> np.ndarray:
         )
 
     out = np.empty(count, dtype=np.int64)
-    first_unsigned = int.from_bytes(data[:8], "little", signed=False)
     # Reinterpret as signed int64.
-    if first_unsigned & (1 << 63):
-        first = first_unsigned - (1 << 64)
-    else:
-        first = first_unsigned
-    out[0] = first
+    current = _wrap64(int.from_bytes(data[:8], "little", signed=False))
+    out[0] = current
 
+    # Deltas and values wrap around at 64 bits, as they do in the Java codec (a column may
+    # hold Long.MIN_VALUE next to Long.MAX_VALUE).
     pos = 8
     if count > 1:
         prev_delta_zz, pos = _read_varint(data, pos)
-        prev_delta = _zigzag_decode(prev_delta_zz)
-        out[1] = out[0] + prev_delta
+        prev_delta = _wrap64(_zigzag_decode(prev_delta_zz))
+        current = _wrap64(current + prev_delta)
+        out[1] = current
         for i in range(2, count):
             dod_zz, pos = _read_varint(data, pos)
-            dod = _zigzag_decode(dod_zz)
-            delta = prev_delta + dod
-            out[i] = out[i - 1] + delta
+            delta = _wrap64(prev_delta + _zigzag_decode(dod_zz))
+            current = _wrap64(current + delta)
+            out[i] = current
             prev_delta = delta
 
     return out

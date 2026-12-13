@@ -19,8 +19,9 @@ Usage::
 from __future__ import annotations
 
 import zlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, BinaryIO, Mapping, Sequence
+from typing import Any, BinaryIO
 
 import numpy as np
 
@@ -28,15 +29,18 @@ from . import _descriptor as _desc
 from . import format as _format
 from .codecs import alp, delta_varint, gorilla, pongo, raw, varlen
 from .format import (
-    Codec,
-    ColumnDescriptor,
-    DataType,
     FLAG_HAS_CHECKSUMS,
     FLAG_HAS_EVENTS,
     FLAG_HAS_FOOTER,
     FLAG_HAS_ROW_GROUPS,
     FOOTER_MAGIC,
+    MAX_EVENT_COLUMNS,
+    MAX_NAME_BYTES,
+    Codec,
+    ColumnDescriptor,
+    DataType,
     Header,
+    is_valid_codec,
     write_header,
 )
 
@@ -59,7 +63,7 @@ class LastraWriter:
         self._series_columns: list[ColumnDescriptor] = []
         self._event_columns: list[ColumnDescriptor] = []
 
-        self._row_group_size = row_group_size
+        self.set_row_group_size(row_group_size)
         self._series_row_count = 0
         self._events_row_count = 0
         self._row_groups: list[_RowGroupData] = []
@@ -77,13 +81,14 @@ class LastraWriter:
         data_type: DataType,
         codec: Codec,
         metadata: Mapping[str, str] | None = None,
-    ) -> "LastraWriter":
-        self._series_columns.append(
-            ColumnDescriptor(
-                codec=codec, data_type=data_type, flags=0, name=name,
-                metadata=dict(metadata) if metadata else {},
-            )
-        )
+    ) -> LastraWriter:
+        """Declare a series column.
+
+        Raises :class:`ValueError` if the name is longer than 255 UTF-8 bytes, the codec does
+        not fit the type, or the metadata is outside the subset the readers share (FORMAT.md,
+        "Metadata"). Metadata keys are written in the map's iteration order.
+        """
+        self._series_columns.append(_make_descriptor(name, data_type, codec, metadata))
         return self
 
     def add_event_column(
@@ -92,18 +97,16 @@ class LastraWriter:
         data_type: DataType,
         codec: Codec,
         metadata: Mapping[str, str] | None = None,
-    ) -> "LastraWriter":
-        self._event_columns.append(
-            ColumnDescriptor(
-                codec=codec, data_type=data_type, flags=0, name=name,
-                metadata=dict(metadata) if metadata else {},
-            )
-        )
+    ) -> LastraWriter:
+        """Declare an event column. Same rules as :meth:`add_series_column`."""
+        if len(self._event_columns) >= MAX_EVENT_COLUMNS:
+            raise ValueError(f"a file holds at most {MAX_EVENT_COLUMNS} event columns")
+        self._event_columns.append(_make_descriptor(name, data_type, codec, metadata))
         return self
 
-    def set_row_group_size(self, size: int) -> "LastraWriter":
-        if size <= 0:
-            raise ValueError(f"row group size must be positive, got {size}")
+    def set_row_group_size(self, size: int) -> LastraWriter:
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            raise ValueError(f"row group size must be a positive integer, got {size!r}")
         self._row_group_size = size
         return self
 
@@ -111,45 +114,42 @@ class LastraWriter:
     # Data ingestion
     # ------------------------------------------------------------------
 
-    def write_series(self, row_count: int, *column_data: Any) -> "LastraWriter":
+    def write_series(self, row_count: int, *column_data: Any) -> LastraWriter:
         """Buffer + auto-partition series data into row groups.
 
-        ``column_data`` order matches the registration order. The first
-        ``LONG`` column is treated as the timestamp for row-group
-        ``ts_min`` / ``ts_max`` stats — same convention as lastra-java.
+        ``column_data`` order matches the registration order, each holding at least
+        ``row_count`` values. The first ``LONG`` column is the timestamp column: the minimum
+        and the maximum of its values in each row group are stored as the group's statistics
+        (the data need not be sorted). Without a ``LONG`` column the statistics are written
+        as unknown (the minimum and maximum of a signed 64-bit integer).
+
+        Every call appends rows to the same series.
         """
-        if len(column_data) != len(self._series_columns):
-            raise ValueError(
-                f"writeSeries got {len(column_data)} arrays but {len(self._series_columns)} "
-                f"series columns are registered"
-            )
-        # Accumulate across calls — each invocation appends rows to the same
-        # series rather than replacing it. The footer's series_row_count must
-        # reflect the total written across every write_series() call.
+        columns = _check_data("series", self._series_columns, row_count, column_data)
+        row_count = int(row_count)
+        if self._series_row_count + row_count > 0xFFFFFFFF:
+            raise ValueError("a series holds at most 4294967295 rows")
         self._series_row_count += row_count
+
+        ts_col = _first_long_column(self._series_columns)
 
         for start in range(0, row_count, self._row_group_size):
             end = min(start + self._row_group_size, row_count)
             rg_rows = end - start
 
             slices: list[Any] = []
-            ts_min: int | None = None
-            ts_max: int | None = None
-
             for i, col in enumerate(self._series_columns):
-                src = column_data[i]
-                if col.data_type is DataType.LONG:
-                    chunk = _slice_long(src, start, end)
-                    if ts_min is None and rg_rows > 0:
-                        ts_min = int(chunk[0])
-                        ts_max = int(chunk[-1])
-                    slices.append(chunk)
-                elif col.data_type is DataType.DOUBLE:
-                    slices.append(_slice_double(src, start, end))
-                elif col.data_type is DataType.BINARY:
-                    slices.append(_slice_binary(src, start, end))
+                src = columns[i]
+                if col.data_type is DataType.BINARY:
+                    slices.append(src[start:end])
                 else:
-                    raise ValueError(f"unsupported data_type {col.data_type}")
+                    slices.append(np.ascontiguousarray(src[start:end]))
+
+            if ts_col >= 0:
+                ts_min = int(slices[ts_col].min())
+                ts_max = int(slices[ts_col].max())
+            else:
+                ts_min, ts_max = _INT64_MIN, _INT64_MAX
 
             compressed = [
                 _compress_column(self._series_columns[i], slices[i], rg_rows)
@@ -159,23 +159,25 @@ class LastraWriter:
             self._row_groups.append(
                 _RowGroupData(
                     row_count=rg_rows,
-                    ts_min=ts_min if ts_min is not None else 0,
-                    ts_max=ts_max if ts_max is not None else 0,
+                    ts_min=ts_min,
+                    ts_max=ts_max,
                     compressed_columns=compressed,
                     crcs=crcs,
                 )
             )
         return self
 
-    def write_events(self, row_count: int, *column_data: Any) -> "LastraWriter":
-        if len(column_data) != len(self._event_columns):
-            raise ValueError(
-                f"writeEvents got {len(column_data)} arrays but {len(self._event_columns)} "
-                f"event columns are registered"
-            )
+    def write_events(self, row_count: int, *column_data: Any) -> LastraWriter:
+        """Set the events, each array holding at least ``row_count`` values.
+
+        A later call replaces the events of an earlier one. A file with event columns but no
+        event rows carries no events section.
+        """
+        columns = _check_data("event", self._event_columns, row_count, column_data)
+        row_count = int(row_count)
         self._events_row_count = row_count
-        # Keep raw arrays — events compress as a single block on close().
-        self._event_columns_data = list(column_data)
+        # Keep the arrays — events compress as a single block on to_bytes().
+        self._event_columns_data = columns
         return self
 
     # ------------------------------------------------------------------
@@ -185,7 +187,13 @@ class LastraWriter:
     def to_bytes(self) -> bytes:
         """Build and return the full ``.lastra`` blob."""
         has_events = bool(self._event_columns) and self._events_row_count > 0
-        has_row_groups = len(self._row_groups) > 1
+
+        # A series with columns but no rows still has one (empty) row group, so that the flat
+        # footer has the entries the readers expect.
+        row_groups = list(self._row_groups)
+        if not row_groups and self._series_columns:
+            row_groups.append(self._empty_row_group())
+        has_row_groups = len(row_groups) > 1
 
         flags = FLAG_HAS_FOOTER | FLAG_HAS_CHECKSUMS
         if has_events:
@@ -213,13 +221,13 @@ class LastraWriter:
 
         rg_offsets: list[int] = []
         if has_row_groups:
-            for rg in self._row_groups:
+            for rg in row_groups:
                 rg_offsets.append(len(body) - data_start)
                 for col_data in rg.compressed_columns:
                     body.extend(_int_le(len(col_data)))
                     body.extend(col_data)
-        elif self._row_groups:
-            for col_data in self._row_groups[0].compressed_columns:
+        elif row_groups:
+            for col_data in row_groups[0].compressed_columns:
                 body.extend(_int_le(len(col_data)))
                 body.extend(col_data)
 
@@ -235,21 +243,21 @@ class LastraWriter:
 
         footer_start = len(body)
         if has_row_groups:
-            body.extend(_int_le(len(self._row_groups)))
-            for i, rg in enumerate(self._row_groups):
+            body.extend(_int_le(len(row_groups)))
+            for i, rg in enumerate(row_groups):
                 body.extend(_int_le(rg_offsets[i]))
                 body.extend(_int_le(rg.row_count))
                 body.extend(_long_le(rg.ts_min))
                 body.extend(_long_le(rg.ts_max))
-            for rg in self._row_groups:
+            for rg in row_groups:
                 for crc in rg.crcs:
                     body.extend(_int_le(crc))
             for offset in event_offsets:
                 body.extend(_int_le(offset))
             for crc in event_crcs:
                 body.extend(_int_le(crc))
-        elif self._row_groups:
-            rg = self._row_groups[0]
+        elif row_groups:
+            rg = row_groups[0]
             pos = 0
             for col_data in rg.compressed_columns:
                 body.extend(_int_le(pos))
@@ -267,10 +275,24 @@ class LastraWriter:
                 body.extend(_int_le(crc))
 
         footer_size = len(body) - footer_start
+        if len(body) + 8 > 0xFFFFFFFF:
+            raise ValueError("a Lastra file cannot be 4 GiB or larger: its offsets are 32-bit")
         body.extend(_int_le(FOOTER_MAGIC))
         body.extend(_int_le(footer_size))
 
         return bytes(body)
+
+    def _empty_row_group(self) -> _RowGroupData:
+        compressed = [
+            _compress_column(col, _empty_column(col.data_type), 0) for col in self._series_columns
+        ]
+        return _RowGroupData(
+            row_count=0,
+            ts_min=_INT64_MIN,
+            ts_max=_INT64_MAX,
+            compressed_columns=compressed,
+            crcs=[zlib.crc32(b) & 0xFFFFFFFF for b in compressed],
+        )
 
     def write_to(self, stream: BinaryIO) -> int:
         """Write the blob to ``stream`` and return the number of bytes written."""
@@ -292,20 +314,104 @@ def _long_le(value: int) -> bytes:
     return (value & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "little", signed=False)
 
 
-def _slice_long(src: Any, start: int, end: int) -> np.ndarray:
-    arr = np.asarray(src, dtype=np.int64)
-    return np.ascontiguousarray(arr[start:end])
+_INT64_MIN = -(1 << 63)
+_INT64_MAX = (1 << 63) - 1
 
 
-def _slice_double(src: Any, start: int, end: int) -> np.ndarray:
-    arr = np.asarray(src, dtype=np.float64)
-    return np.ascontiguousarray(arr[start:end])
+def _make_descriptor(
+    name: str, data_type: DataType, codec: Codec, metadata: Mapping[str, str] | None
+) -> ColumnDescriptor:
+    if not isinstance(name, str):
+        raise ValueError(  # noqa: TRY004 - every malformed input is a ValueError
+            f"a column name must be text, got {name!r}"
+        )
+    try:
+        name_bytes = len(name.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError(f"column name {name!r} is not valid UTF-8 (an unpaired surrogate)") from None
+    if name_bytes > MAX_NAME_BYTES:
+        raise ValueError(
+            f"column name of {name_bytes} UTF-8 bytes is longer than the "
+            f"{MAX_NAME_BYTES} the descriptor can hold"
+        )
+    data_type = DataType(data_type)
+    codec = Codec(codec)
+    if not is_valid_codec(data_type, codec):
+        raise ValueError(f"codec {codec.name} is not valid for {data_type.name} column {name!r}")
+    meta = dict(metadata) if metadata else {}
+    if meta:
+        _desc._serialise_metadata(meta, name)  # validates; the descriptor writes it again
+    return ColumnDescriptor(codec=codec, data_type=data_type, flags=0, name=name, metadata=meta)
 
 
-def _slice_binary(src: Any, start: int, end: int) -> list[bytes | None]:
-    if isinstance(src, list):
-        return list(src[start:end])
-    return [src[i] for i in range(start, end)]
+def _first_long_column(columns: list[ColumnDescriptor]) -> int:
+    for i, col in enumerate(columns):
+        if col.data_type is DataType.LONG:
+            return i
+    return -1
+
+
+def _empty_column(data_type: DataType) -> Any:
+    if data_type is DataType.LONG:
+        return np.empty(0, dtype=np.int64)
+    if data_type is DataType.DOUBLE:
+        return np.empty(0, dtype=np.float64)
+    return []
+
+
+def _check_data(
+    section: str, columns: list[ColumnDescriptor], row_count: int, column_data: tuple[Any, ...]
+) -> list[Any]:
+    """Validate the arrays handed to write_series / write_events; returns them converted."""
+    if not isinstance(row_count, (int, np.integer)) or isinstance(row_count, bool) or row_count < 0:
+        raise ValueError(f"row_count must be a non-negative integer, got {row_count!r}")
+    row_count = int(row_count)
+    if len(column_data) != len(columns):
+        raise ValueError(
+            f"got {len(column_data)} arrays but {len(columns)} {section} columns are declared"
+        )
+    out: list[Any] = []
+    for col, data in zip(columns, column_data):
+        if col.data_type is DataType.BINARY:
+            if data is None or isinstance(data, (str, bytes)) or not hasattr(data, "__len__"):
+                raise ValueError(
+                    f"the {section} column {col.name!r} is BINARY and needs a list of bytes, "
+                    f"got {type(data).__name__}"
+                )
+            values = [data[i] for i in range(min(len(data), row_count))]
+            for i, v in enumerate(values):
+                if v is None or isinstance(v, bytes):
+                    continue
+                if not isinstance(v, (bytearray, memoryview)):
+                    raise ValueError(  # noqa: TRY004 - every malformed input is a ValueError
+                        f"the {section} column {col.name!r} holds a {type(v).__name__}; "
+                        f"BINARY values are bytes or None"
+                    )
+                values[i] = bytes(v)
+            if len(values) < row_count:
+                raise ValueError(
+                    f"the {section} column {col.name!r} has {len(values)} values "
+                    f"but {row_count} rows were declared"
+                )
+            out.append(values)
+            continue
+        dtype = np.int64 if col.data_type is DataType.LONG else np.float64
+        try:
+            arr = np.asarray(data, dtype=dtype)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"the {section} column {col.name!r} is {col.data_type.name} and its array "
+                f"cannot be read as {np.dtype(dtype).name}: {exc}"
+            ) from None
+        if arr.ndim != 1:
+            raise ValueError(f"the {section} column {col.name!r} needs a 1-D array, got {arr.ndim}-D")
+        if arr.shape[0] < row_count:
+            raise ValueError(
+                f"the {section} column {col.name!r} has {arr.shape[0]} values "
+                f"but {row_count} rows were declared"
+            )
+        out.append(arr)
+    return out
 
 
 def _compress_column(col: ColumnDescriptor, data: Any, count: int) -> bytes:

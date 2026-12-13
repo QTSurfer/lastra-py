@@ -32,7 +32,7 @@ keywords = ["lastra", "columnar", "time-series", "compression", "ohlcv", "tick-d
 [project.urls]
 Homepage = "https://github.com/QTSurfer/lastra-py"
 Documentation = "https://github.com/QTSurfer/lastra-py#readme"
-"Format spec" = "https://github.com/QTSurfer/lastra-py/blob/main/FORMAT.md"
+"Format spec" = "https://github.com/QTSurfer/lastra-java/blob/master/FORMAT.md"
 Repository = "https://github.com/QTSurfer/lastra-py"
 Issues = "https://github.com/QTSurfer/lastra-py/issues"
 "Reference (Java)" = "https://github.com/QTSurfer/lastra-java"

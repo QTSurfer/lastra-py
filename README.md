@@ -17,7 +17,7 @@
 
 ## Status
 
-Reader and writer feature-complete, aligned with [`lastra-java`](https://github.com/QTSurfer/lastra-java). Wire-format spec lives in [FORMAT.md](https://github.com/QTSurfer/lastra-py/blob/main/FORMAT.md). See the PyPI badge above for the latest version.
+Reader and writer feature-complete, aligned with [`lastra-java`](https://github.com/QTSurfer/lastra-java). Wire-format spec lives in [FORMAT.md](https://github.com/QTSurfer/lastra-java/blob/master/FORMAT.md). See the PyPI badge above for the latest version.
 
 ## Install
 
@@ -57,7 +57,7 @@ The writer checks what it is given: a column name over 255 UTF-8 bytes, a codec 
 type, metadata outside the subset every implementation reads alike (no `"`, `,` or `\` in keys or values,
 no `:` in keys, no control characters, at most 65,535 bytes), arrays that do not match the declared
 columns and a row group size below 1 all raise `ValueError` when they are given. See
-[FORMAT.md](https://github.com/QTSurfer/lastra-py/blob/main/FORMAT.md) for the rules.
+[FORMAT.md](https://github.com/QTSurfer/lastra-java/blob/master/FORMAT.md) for the rules.
 
 Pandas / Polars / Arrow adapters (planned for 0.9):
 

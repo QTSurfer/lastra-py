@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The format specification is kept in [`lastra-java`](https://github.com/QTSurfer/lastra-java/blob/master/FORMAT.md); `FORMAT.md` here points to it.
+- The upgrade note of 0.8.5 is corrected: updating `lastra` does update an older `alp-codec`.
+
 ## [0.8.5] - 2026-12-12
 
 0.8.4 on PyPI was published from the format review below and does **not** carry this floor: it still
@@ -25,17 +30,12 @@ asks for `alp-codec>=0.8`. The floor ships with this release.
 - `lastra.__version__` now reads the installed package metadata. In 0.8.3 it still
   said `"0.8.2"`.
 
-### ⚠️ Action needed if you already have `alp-codec` installed
+### ⚠️ Upgrading
 
-`pip install -U lastra` does **not** upgrade a dependency that is already
-satisfied, so an environment that holds `alp-codec` 0.8.0-0.8.2 keeps it and keeps
-reading wrongly after updating `lastra`. Update it explicitly:
-
-```
-pip install -U "alp-codec>=0.8.3"
-```
-
-A clean `pip install lastra` resolves to a good version.
+`pip install -U lastra` is enough: `alp-codec` 0.8.0-0.8.2 no longer satisfies the requirement, so pip
+upgrades it too. (The note published with this release said otherwise, and was wrong.) An environment
+that stays on `lastra` 0.8.4 or earlier keeps the `alp-codec` it has: upgrade `lastra`, or run
+`pip install -U "alp-codec>=0.8.3"`.
 
 ### Added
 

@@ -18,7 +18,8 @@ The files are **written by lastra-java** (the canonical writer) and copied here 
 edit them by hand. Here:
 
 - `tests/test_corpus.py` reads every file with this library and checks it against the manifest,
-  checks the files against FORMAT.md with a parser that shares no code with the reader
+  checks the files against [FORMAT.md](https://github.com/QTSurfer/lastra-java/blob/master/FORMAT.md) (kept in
+  `lastra-java`) with a parser that shares no code with the reader
   (`tests/_conformance.py`), and rebuilds every byte-exact scenario with `LastraWriter`, comparing
   the bytes with the committed file;
 - `tests/test_corpus_fuzz.py` truncates, overwrites and bit-flips every file and requires a

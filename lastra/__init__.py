@@ -5,7 +5,7 @@ Public API::
     from lastra import LastraReader, RowGroupStats, Header, ColumnDescriptor
     from lastra.format import Codec, DataType, FLAG_HAS_FOOTER, ...
 
-The wire format is documented in :doc:`FORMAT.md` and matches
+The wire format is specified in FORMAT.md, kept in lastra-java, and matches
 lastra-java and lastra-ts byte for byte.
 """
 
